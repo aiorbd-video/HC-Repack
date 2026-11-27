@@ -1,6 +1,6 @@
 # HCrypt Telegram Bot
 
-An async Python Telegram bot (`python-telegram-bot` v21+) for inspecting and decrypting HTTP Custom (`.hc`) configuration files—supporting standard, Password-protected, HWID-locked, HWID + Password, V4, and legacy envelopes.
+An async Python Telegram bot (`python-telegram-bot` v21+) for inspecting and decrypting **HTTP Custom (`.hc`)** and **NetMod (`.nm` / `nm-*://`)** configuration files—supporting standard, Password-protected, HWID-locked, HWID + Password, V4, legacy `.hc` envelopes, plus NetMod SSH/VMess/VLESS/Trojan/DNS/SS/SSR/Xray JSON configs.
 
 **Public GitHub Safe + Instant Cloud Deploy:**
 - **Source Code Hidden:** The core decryptor logic is pre-compiled into `telegram-bot/protected_core/hc_core.pak` (stripped, zlib-compressed, authenticated bytecode). Raw private source (`private_src/`) is excluded by `.gitignore`.
@@ -10,8 +10,8 @@ An async Python Telegram bot (`python-telegram-bot` v21+) for inspecting and dec
 
 ## Features
 
-- **Automatic `.hc` Unpacking:** Send any `.hc` file directly to the bot.
-- **Interactive Password & HWID Prompts:** Automatically detects locked files and asks for Password or 32-character HWID (or reads `pass:` / `hwid:` directly from the file caption).
+- **Automatic `.hc` & `.nm` Unpacking:** Send any `.hc` or `.nm` file directly to the bot, or paste any NetMod link (`nm-ssh://`, `nm-vmess://`, `nm-vless://`, `nm-trojan://`, `nm-dns://`, `nm-ss://`, `nm-ssr://`, `nm-xray-json://`) directly in chat.
+- **Interactive Password & HWID Prompts:** Automatically detects locked `.hc` files and asks for Password or 32-character HWID (or reads `pass:` / `hwid:` directly from the file caption).
 - **Smart Output Delivery:** Sends formatted JSON in chat for short configs, or attaches a `.json` file automatically for large configs.
 - **Built-in `/health` HTTP Server:** Runs alongside Telegram polling on `$PORT` so free Web Service hosts (**Render**, **Koyeb**, **Railway**) stay healthy with zero port timeouts.
 

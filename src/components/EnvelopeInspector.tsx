@@ -2,13 +2,14 @@ import { useState, type ChangeEvent } from 'react';
 import { FileUp, MessageSquare, ShieldAlert, ShieldCheck } from 'lucide-react';
 import type { EnvelopeMeta } from '../types';
 
-type ScenarioKey = 'normal' | 'password' | 'hwid' | 'both';
+type ScenarioKey = 'normal' | 'netmod' | 'password' | 'hwid' | 'both';
 
 const BOT_SCENARIOS: Record<
   ScenarioKey,
   {
     label: string;
-    userFile: string;
+    userFile?: string;
+    userText?: string;
     caption?: string;
     botReply: string;
     followUpUser?: string;
@@ -20,6 +21,12 @@ const BOT_SCENARIOS: Record<
     userFile: 'singapore_vip.hc',
     botReply:
       'Decrypted: singapore_vip.hc\nEnvelope: v79 · schema 1 · schedule n1\nProfile: SSH · sg1.example.com:443 · mode 1\n\n{ "config": [ { "name": "SG VIP", "host": "sg1.example.com", "port": 443 } ] }',
+  },
+  netmod: {
+    label: 'NetMod (.nm)',
+    userText: 'nm-ssh://U2FsdGVkX1... (or sample.nm file)',
+    botReply:
+      'Decrypted: netmod_link.nm\nApp: NetMod (.nm) · scheme nm-ssh://\nProfile: ssh · sg1.example.com:443\nTag: SG-VIP\n\n{ "protocol": "ssh", "host": "sg1.example.com", "port": "443", "username": "vip", "password": "***" }',
   },
   password: {
     label: 'Password Locked',
@@ -173,7 +180,7 @@ export function EnvelopeInspector() {
               Telegram Bot Interaction Flow
             </h2>
             <p className="text-sm text-slate-600 mt-1">
-              Preview how <code className="font-mono text-xs bg-slate-100 px-1.5 py-0.5 rounded">bot.py</code> handles file uploads, captions, and interactive credential prompts.
+              Preview how <code className="font-mono text-xs bg-slate-100 px-1.5 py-0.5 rounded">bot.py</code> handles <code className="font-mono text-xs bg-slate-100 px-1.5 py-0.5 rounded">.hc</code> &amp; <code className="font-mono text-xs bg-slate-100 px-1.5 py-0.5 rounded">.nm</code> files, <code className="font-mono text-xs bg-slate-100 px-1.5 py-0.5 rounded">nm-*://</code> links, captions, and interactive prompts.
             </p>
           </div>
           <MessageSquare className="w-5 h-5 text-slate-400 shrink-0" />
@@ -198,7 +205,11 @@ export function EnvelopeInspector() {
         <div className="bg-slate-950 rounded-xl p-4 space-y-3 border border-slate-800 min-h-[290px]">
           <div className="flex justify-end">
             <div className="max-w-[85%] bg-sky-600 text-white rounded-xl rounded-br-sm px-3.5 py-2.5 text-xs space-y-1">
-              <div className="font-mono font-medium">Document: {activeScenario.userFile}</div>
+              <div className="font-mono font-medium">
+                {activeScenario.userFile
+                  ? `Document: ${activeScenario.userFile}`
+                  : activeScenario.userText}
+              </div>
               {activeScenario.caption && (
                 <pre className="font-mono text-[11px] text-sky-100 whitespace-pre-wrap">
                   {activeScenario.caption}

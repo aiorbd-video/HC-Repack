@@ -4,7 +4,7 @@ Protected Runtime Core Loader.
 Priority order:
 1. Compiled Cython native extension in protected_core/hc_core*.so (or .pyd)
 2. AES-256-GCM encrypted payload in protected_core/hc_core.enc (if CORE_SECRET_KEY is set)
-3. Pre-built protected bytecode package in protected_core/hc_core.pak (works with ONLY BOT_TOKEN)
+3. Pre-built protected package in protected_core/hc_core.pak (HCPAK2: works on Python 3.9–3.14+)
 4. Local development fallback in private_src/hc_core.py (never pushed to GitHub)
 """
 
@@ -68,21 +68,16 @@ def _keystream_xor(data: bytes, key: bytes, nonce: bytes) -> bytes:
 
 
 def _unpack_pak_code(pak_bytes: bytes):
-    if not pak_bytes.startswith(b"HCPAK1") or len(pak_bytes) < 6 + 6 + 16 + 32 + 1:
-        raise RuntimeError("Invalid protected package header (expected HCPAK1).")
+    is_v2 = pak_bytes.startswith(b"HCPAK2")
+    is_v1 = pak_bytes.startswith(b"HCPAK1")
+    if not (is_v2 or is_v1) or len(pak_bytes) < 6 + 6 + 16 + 32 + 1:
+        raise RuntimeError("Invalid protected package header (expected HCPAK2 or HCPAK1).")
 
     header = pak_bytes[: 6 + 6 + 16]
     py_ver = pak_bytes[6:12].rstrip(b"\x00").decode("ascii", errors="ignore")
     nonce = pak_bytes[12:28]
     tag = pak_bytes[28:60]
     ciphertext = pak_bytes[60:]
-
-    current_ver = f"{sys.version_info.major}.{sys.version_info.minor}"
-    if py_ver and py_ver != current_ver:
-        raise RuntimeError(
-            f"hc_core.pak requires Python {py_ver}, but runtime is Python {current_ver}. "
-            "Set PYTHON_VERSION=3.11.9 or deploy using Dockerfile."
-        )
 
     master = hashlib.sha256(_PAK_SEED_A + _PAK_SEED_B).digest()
     enc_key = hashlib.sha256(b"enc|" + master + nonce).digest()
@@ -93,8 +88,19 @@ def _unpack_pak_code(pak_bytes: bytes):
         raise RuntimeError("Protected package integrity verification failed.")
 
     compressed = _keystream_xor(ciphertext, enc_key, nonce)
-    bytecode = zlib.decompress(compressed)
-    return marshal.loads(bytecode)
+    payload = zlib.decompress(compressed)
+
+    if is_v2:
+        source_text = payload.decode("utf-8")
+        return compile(source_text, "<protected:hc_core>", "exec", optimize=2)
+
+    current_ver = f"{sys.version_info.major}.{sys.version_info.minor}"
+    if py_ver and py_ver != current_ver:
+        raise RuntimeError(
+            f"hc_core.pak (v1) requires Python {py_ver}, but runtime is Python {current_ver}. "
+            "Rebuild with protect.py --mode pak (HCPAK2)."
+        )
+    return marshal.loads(payload)
 
 
 def load_core() -> Tuple[types.ModuleType, str]:
@@ -127,7 +133,7 @@ def load_core() -> Tuple[types.ModuleType, str]:
             exec(compile(source_code, "<protected:hc_core>", "exec"), module.__dict__)
             return module, "AES-256-GCM Encrypted Core"
 
-    # 3. Pre-built protected bytecode package (zero extra env vars needed)
+    # 3. Pre-built protected package (cross-Python-version HCPAK2 or legacy HCPAK1)
     pak_path = protected_dir / "hc_core.pak"
     if pak_path.exists():
         code_obj = _unpack_pak_code(pak_path.read_bytes())
@@ -135,7 +141,7 @@ def load_core() -> Tuple[types.ModuleType, str]:
         module.__file__ = "<protected:hc_core.pak>"
         sys.modules["hc_core"] = module
         exec(code_obj, module.__dict__)
-        return module, "Protected Bytecode Package (.pak)"
+        return module, "Protected Package (.pak)"
 
     # 4. Local dev fallback (private_src/ is gitignored)
     raw_path = BASE_DIR / "private_src" / "hc_core.py"

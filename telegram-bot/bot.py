@@ -1,5 +1,5 @@
 """
-HCrypt Telegram Bot — Clean, Modular Async Bot for HTTP Custom (.hc) Inspection & Decryption.
+HCrypt Telegram Bot — Clean, Modular Async Bot for HTTP Custom (.hc) & NetMod (.nm) Decryption.
 """
 
 import asyncio
@@ -130,10 +130,30 @@ def _cancel_keyboard() -> InlineKeyboardMarkup:
 
 
 def _build_summary_header(result_data: dict, meta: Optional[dict], filename: str) -> str:
+    lines = [f"<b>Decrypted:</b> <code>{html.escape(filename)}</code>"]
+
+    if meta and meta.get("family") == "netmod":
+        scheme = meta.get("scheme") or "nm-file"
+        lines.append(
+            f"<b>App:</b> NetMod (<code>.nm</code>) · scheme <code>{html.escape(str(scheme))}</code>"
+        )
+        if isinstance(result_data, dict):
+            proto = result_data.get("protocol") or "-"
+            host = result_data.get("host") or "-"
+            port = result_data.get("port") or "-"
+            if host != "-" or proto != "-":
+                lines.append(
+                    f"<b>Profile:</b> <code>{html.escape(str(proto))}</code> · "
+                    f"<code>{html.escape(str(host))}:{html.escape(str(port))}</code>"
+                )
+            tag = result_data.get("tag")
+            if tag:
+                lines.append(f"<b>Tag:</b> <code>{html.escape(str(tag))}</code>")
+        return "\n".join(lines)
+
     configs = result_data.get("config", []) if isinstance(result_data, dict) else []
     protections = result_data.get("protections", {}) if isinstance(result_data, dict) else {}
 
-    lines = [f"<b>Decrypted:</b> <code>{html.escape(filename)}</code>"]
     if meta:
         lines.append(
             f"<b>Envelope:</b> {html.escape(str(meta.get('family', 'hc')))} · "
@@ -198,13 +218,13 @@ async def start_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     name = html.escape(user.first_name) if user else "there"
     text = (
         f"Hello <b>{name}</b>!\n\n"
-        "Send any <code>.hc</code> configuration file here and I will inspect and unpack it.\n\n"
-        "<b>Supported Protections:</b>\n"
-        "• Standard &amp; V4 envelopes\n"
-        "• Password-protected files\n"
-        "• HWID &amp; HWID + Password files\n"
-        "• Legacy configs\n\n"
-        "You can also include <code>pass: yourpass</code> or <code>hwid: YOUR32HEX</code> in the file caption."
+        "Send any HTTP Custom (<code>.hc</code>) or NetMod (<code>.nm</code>) file here, "
+        "or paste a NetMod link (<code>nm-ssh://</code>, <code>nm-vmess://</code>, <code>nm-vless://</code>, etc.), "
+        "and I will decrypt it for you.\n\n"
+        "<b>Supported Formats:</b>\n"
+        "• HTTP Custom <code>.hc</code> (Standard, V4, Legacy, Password, HWID, HWID + Password)\n"
+        "• NetMod <code>.nm</code> files &amp; <code>nm-*://</code> URIs (SSH, VMess, VLESS, Trojan, DNS, SS/SSR, Xray JSON)\n\n"
+        "For locked <code>.hc</code> files, you can also include <code>pass: yourpass</code> or <code>hwid: YOUR32HEX</code> in the file caption."
     )
     await update.effective_message.reply_text(
         text, parse_mode=ParseMode.HTML, reply_markup=_main_menu_keyboard()
@@ -214,9 +234,9 @@ async def start_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     text = (
         "<b>How to Use</b>\n\n"
-        "1. Send a <code>.hc</code> file directly to the bot.\n"
-        "2. If it needs a password or HWID, the bot will ask you to reply with it.\n"
-        "3. Or put credentials directly in the file caption:\n"
+        "1. Send a <code>.hc</code> or <code>.nm</code> file directly to the bot.\n"
+        "2. Or paste a NetMod URI directly in chat (e.g. <code>nm-vmess://...</code>, <code>nm-ssh://...</code>, <code>nm-vless://...</code>).\n"
+        "3. If a <code>.hc</code> file needs a password or HWID, reply when prompted or add it in the file caption:\n"
         "   <code>pass: mypassword</code>\n"
         "   <code>hwid: 0123456789ABCDEF0123456789ABCDEF</code>\n"
         "   Or both on two lines:\n"
@@ -299,8 +319,10 @@ async def _process_decryption(
 
     await context.bot.send_chat_action(chat_id=msg.chat_id, action=ChatAction.TYPING)
 
-    # Offload CPU-heavy Argon2id/ChaCha20 decryption to worker thread
-    res = await asyncio.to_thread(CORE.decrypt_structured, file_bytes, auth_text, None)
+    # Offload CPU-heavy decryption to worker thread
+    res = await asyncio.to_thread(
+        CORE.decrypt_structured, file_bytes, auth_text, None, filename
+    )
     status = res["status"]
 
     if status == "ok":
@@ -405,13 +427,23 @@ async def handle_document(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
 async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     _cleanup_expired_sessions()
     uid = update.effective_user.id if update.effective_user else 0
+    text = (update.effective_message.text or "").strip()
+
+    if text and getattr(CORE, "is_nm_text", lambda _t: False)(text):
+        if not await _check_channel_membership(update, context):
+            return
+        PENDING_SESSIONS.pop(uid, None)
+        await _process_decryption(
+            update, context, text.encode("utf-8"), "netmod_link.nm"
+        )
+        return
+
     session = PENDING_SESSIONS.get(uid)
     if not session:
         return
 
-    auth_text = update.effective_message.text or ""
     await _process_decryption(
-        update, context, session.file_bytes, session.filename, auth_text=auth_text
+        update, context, session.file_bytes, session.filename, auth_text=text
     )
 
 

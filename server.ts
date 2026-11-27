@@ -122,8 +122,9 @@ async function startServer(): Promise<void> {
 
       const pyScript = `
 import base64, json, sys
-sys.path.insert(0, ${JSON.stringify(path.join(BOT_DIR, 'private_src'))})
-import hc_core
+sys.path.insert(0, ${JSON.stringify(BOT_DIR)})
+import hc_loader
+hc_core, _ = hc_loader.load_core()
 raw = base64.b64decode(sys.stdin.read())
 try:
     meta = hc_core.inspect_hc(raw)
