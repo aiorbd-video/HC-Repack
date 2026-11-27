@@ -6,3 +6,12 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# Protect private Python core source from public GitHub commits
+**/private_src/
+telegram-bot/private_src/
+__pycache__/
+*.py[cod]
+*.c
+.cython_build_tmp/
+.venv/
