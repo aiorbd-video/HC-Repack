@@ -1,0 +1,8 @@
+python-telegram-bot>=21.6,<22.0
+python-dotenv>=1.0.1
+pycryptodome>=3.20.0
+pynacl>=1.5.0
+cryptography>=43.0.0
+# Optional (only needed locally when compiling Cython .so binaries):
+# cython>=3.0.11
+# setuptools>=70.0.0

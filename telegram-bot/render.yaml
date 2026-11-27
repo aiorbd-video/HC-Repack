@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: hcrypt-telegram-bot
+    runtime: python
+    plan: free
+    buildCommand: pip install --no-cache-dir -r requirements.txt
+    startCommand: python bot.py
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.9
+      - key: BOT_TOKEN
+        sync: false
+      - key: MAX_FILE_MB
+        value: "10"
+      - key: SESSION_TTL_SECONDS
+        value: "300"
+      - key: ENABLE_HEALTH_SERVER
+        value: "true"

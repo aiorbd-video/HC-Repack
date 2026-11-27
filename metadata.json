@@ -1,0 +1,6 @@
+{
+  "name": "HCrypt Bot Studio",
+  "description": "Organized Telegram bot builder for HTTP Custom (.hc) decryption with Cython native compilation and AES-256-GCM source protection for public GitHub repositories.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
