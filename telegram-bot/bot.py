@@ -12,7 +12,7 @@ import threading
 import time
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Dict, Optional
+from typing import Dict, List, Optional, Tuple
 
 from dotenv import load_dotenv
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
@@ -45,6 +45,28 @@ ADMIN_IDS = {
     for x in os.getenv("ADMIN_IDS", "").split(",")
     if x.strip().isdigit()
 }
+
+# Mandatory channels verified before any bot access is allowed
+REQUIRED_CHANNELS = [
+    {
+        "chat_id": -1001974697895,
+        "label": "@itsmeratul",
+        "url": "https://t.me/itsmeratul",
+    },
+    {
+        "chat_id": -1002087938711,
+        "label": "@allonebd",
+        "url": "https://t.me/allonebd",
+    },
+]
+
+# Approval-required invite link shown to users without API membership verification
+OPTIONAL_JOIN_LINKS = [
+    {
+        "label": "Join This",
+        "url": "https://t.me/+QwwA4qmJlJA1ZTM1",
+    },
+]
 
 CORE, PROTECTION_MODE = load_core()
 START_TIME = time.time()
@@ -83,30 +105,103 @@ def _format_uptime(seconds: float) -> str:
     return f"{mins}m {secs}s"
 
 
-async def _check_channel_membership(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
-    if not FORCE_SUB_CHANNEL or not update.effective_user:
-        return True
-    try:
-        member = await context.bot.get_chat_member(
-            chat_id=FORCE_SUB_CHANNEL, user_id=update.effective_user.id
-        )
-        if member.status in ("left", "kicked"):
-            channel_url = (
+def _get_verified_channels() -> List[dict]:
+    channels = [dict(ch) for ch in REQUIRED_CHANNELS]
+    if FORCE_SUB_CHANNEL:
+        known_ids = {str(ch["chat_id"]) for ch in channels}
+        known_labels = {ch["label"].lower() for ch in channels}
+        if FORCE_SUB_CHANNEL not in known_ids and FORCE_SUB_CHANNEL.lower() not in known_labels:
+            chat_id: object = (
+                int(FORCE_SUB_CHANNEL)
+                if FORCE_SUB_CHANNEL.lstrip("-").isdigit()
+                else FORCE_SUB_CHANNEL
+            )
+            url = (
                 f"https://t.me/{FORCE_SUB_CHANNEL.lstrip('@')}"
                 if FORCE_SUB_CHANNEL.startswith("@")
                 else None
             )
-            buttons = []
-            if channel_url:
-                buttons.append([InlineKeyboardButton("Join Channel", url=channel_url)])
-            await update.effective_message.reply_text(
-                f"Please join {html.escape(FORCE_SUB_CHANNEL)} first to use this bot.",
-                reply_markup=InlineKeyboardMarkup(buttons) if buttons else None,
+            channels.append({"chat_id": chat_id, "label": FORCE_SUB_CHANNEL, "url": url})
+    return channels
+
+
+async def _inspect_membership(
+    user_id: int, context: ContextTypes.DEFAULT_TYPE
+) -> Tuple[bool, List[Tuple[dict, bool]]]:
+    statuses: List[Tuple[dict, bool]] = []
+    all_joined = True
+    for ch in _get_verified_channels():
+        joined = False
+        try:
+            member = await context.bot.get_chat_member(
+                chat_id=ch["chat_id"], user_id=user_id
             )
-            return False
-    except Exception as exc:
-        logger.warning("Channel membership check skipped: %s", exc)
-    return True
+            status = str(member.status).lower()
+            joined = status in ("member", "administrator", "creator", "owner") or (
+                status == "restricted" and bool(getattr(member, "is_member", False))
+            )
+        except Exception as exc:
+            logger.warning(
+                "Channel membership check failed for %s (%s) user %s: %s",
+                ch["label"],
+                ch["chat_id"],
+                user_id,
+                exc,
+            )
+            joined = False
+
+        if not joined:
+            all_joined = False
+        statuses.append((ch, joined))
+    return all_joined, statuses
+
+
+def _build_force_join_message(
+    statuses: List[Tuple[dict, bool]],
+) -> Tuple[str, InlineKeyboardMarkup]:
+    status_lines = []
+    join_row = []
+    for ch, joined in statuses:
+        mark = "✅ Joined" if joined else "❌ Not Joined"
+        status_lines.append(f"• {html.escape(ch['label'])} — <b>{mark}</b>")
+        if ch.get("url"):
+            btn_prefix = "✅ " if joined else "Join "
+            join_row.append(
+                InlineKeyboardButton(f"{btn_prefix}{ch['label']}", url=ch["url"])
+            )
+
+    rows = []
+    if join_row:
+        rows.append(join_row)
+    for extra in OPTIONAL_JOIN_LINKS:
+        rows.append([InlineKeyboardButton(extra["label"], url=extra["url"])])
+    rows.append([InlineKeyboardButton("I Joined — Verify Access", callback_data="verify_join")])
+
+    text = (
+        "<b>Channel Membership Required</b>\n\n"
+        "You must join both required channels below to use this bot:\n"
+        + "\n".join(status_lines)
+        + "\n\nAfter joining, tap <b>I Joined — Verify Access</b>."
+    )
+    return text, InlineKeyboardMarkup(rows)
+
+
+async def _check_channel_membership(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
+    if not update.effective_user or not update.effective_message:
+        return False
+
+    all_joined, statuses = await _inspect_membership(update.effective_user.id, context)
+    if all_joined:
+        return True
+
+    text, markup = _build_force_join_message(statuses)
+    await update.effective_message.reply_text(
+        text,
+        parse_mode=ParseMode.HTML,
+        reply_markup=markup,
+        disable_web_page_preview=True,
+    )
+    return False
 
 
 def _main_menu_keyboard() -> InlineKeyboardMarkup:
@@ -213,8 +308,7 @@ async def _deliver_result(
     )
 
 
-async def start_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    user = update.effective_user
+async def _send_welcome(message, user) -> None:
     name = html.escape(user.first_name) if user else "there"
     text = (
         f"Hello <b>{name}</b>!\n\n"
@@ -226,12 +320,12 @@ async def start_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         "• NetMod <code>.nm</code> files &amp; <code>nm-*://</code> URIs (SSH, VMess, VLESS, Trojan, DNS, SS/SSR, Xray JSON)\n\n"
         "For locked <code>.hc</code> files, you can also include <code>pass: yourpass</code> or <code>hwid: YOUR32HEX</code> in the file caption."
     )
-    await update.effective_message.reply_text(
+    await message.reply_text(
         text, parse_mode=ParseMode.HTML, reply_markup=_main_menu_keyboard()
     )
 
 
-async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+async def _send_help(message) -> None:
     text = (
         "<b>How to Use</b>\n\n"
         "1. Send a <code>.hc</code> or <code>.nm</code> file directly to the bot.\n"
@@ -247,10 +341,10 @@ async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         "/status — Runtime &amp; protection mode\n"
         "/cancel — Clear pending password/HWID prompt"
     )
-    await update.effective_message.reply_text(text, parse_mode=ParseMode.HTML)
+    await message.reply_text(text, parse_mode=ParseMode.HTML)
 
 
-async def status_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+async def _send_status(message) -> None:
     _cleanup_expired_sessions()
     uptime = _format_uptime(time.time() - START_TIME)
     text = (
@@ -261,10 +355,30 @@ async def status_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
         f"• <b>Pending Prompts:</b> <code>{len(PENDING_SESSIONS)}</code>\n"
         f"• <b>Max File Size:</b> <code>{MAX_FILE_MB:g} MB</code>"
     )
-    await update.effective_message.reply_text(text, parse_mode=ParseMode.HTML)
+    await message.reply_text(text, parse_mode=ParseMode.HTML)
+
+
+async def start_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await _check_channel_membership(update, context):
+        return
+    await _send_welcome(update.effective_message, update.effective_user)
+
+
+async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await _check_channel_membership(update, context):
+        return
+    await _send_help(update.effective_message)
+
+
+async def status_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await _check_channel_membership(update, context):
+        return
+    await _send_status(update.effective_message)
 
 
 async def cancel_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await _check_channel_membership(update, context):
+        return
     uid = update.effective_user.id if update.effective_user else 0
     removed = PENDING_SESSIONS.pop(uid, None)
     if removed:
@@ -280,10 +394,45 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     query = update.callback_query
     if not query:
         return
+
+    if query.data == "verify_join":
+        all_joined, statuses = await _inspect_membership(query.from_user.id, context)
+        if not all_joined:
+            missing = [ch["label"] for ch, ok in statuses if not ok]
+            await query.answer(
+                f"Please join {', '.join(missing)} first!",
+                show_alert=True,
+            )
+            text, markup = _build_force_join_message(statuses)
+            try:
+                await query.edit_message_text(
+                    text,
+                    parse_mode=ParseMode.HTML,
+                    reply_markup=markup,
+                    disable_web_page_preview=True,
+                )
+            except Exception:
+                pass
+            return
+
+        await query.answer("Verified! Access unlocked.")
+        try:
+            await query.edit_message_text(
+                "<b>Membership Verified!</b> You now have full access to the bot.",
+                parse_mode=ParseMode.HTML,
+            )
+        except Exception:
+            pass
+        await _send_welcome(query.message, query.from_user)
+        return
+
     await query.answer()
 
+    if not await _check_channel_membership(update, context):
+        return
+
     if query.data == "menu_help":
-        await help_cmd(update, context)
+        await _send_help(query.message)
     elif query.data == "menu_auth":
         await query.message.reply_text(
             "<b>Credential Reply Formats</b>\n\n"
@@ -294,7 +443,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             parse_mode=ParseMode.HTML,
         )
     elif query.data == "menu_status":
-        await status_cmd(update, context)
+        await _send_status(query.message)
     elif query.data == "cancel_pending":
         uid = query.from_user.id
         removed = PENDING_SESSIONS.pop(uid, None)
@@ -425,13 +574,14 @@ async def handle_document(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
 
 
 async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await _check_channel_membership(update, context):
+        return
+
     _cleanup_expired_sessions()
     uid = update.effective_user.id if update.effective_user else 0
     text = (update.effective_message.text or "").strip()
 
     if text and getattr(CORE, "is_nm_text", lambda _t: False)(text):
-        if not await _check_channel_membership(update, context):
-            return
         PENDING_SESSIONS.pop(uid, None)
         await _process_decryption(
             update, context, text.encode("utf-8"), "netmod_link.nm"
